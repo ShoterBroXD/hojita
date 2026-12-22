@@ -294,7 +294,17 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+function setTheme(t) {
+  THEME = t; try { localStorage.setItem('hojita.theme', t); } catch {}
+  const run = () => { applyTheme(); layout(); };
+  if (document.startViewTransition && !calm.matches) document.startViewTransition(run); else run();
+}
 function settings() {
+  const looks = [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']];
+  const theme = el('div', { class: 'seg', role: 'group', 'aria-label': 'Apariencia', 'data-n': '3' });
+  theme.append(...looks.map(([k, t]) => el('button', { type: 'button', onclick: () => { setTheme(k); mark(); } }, t)));
+  const mark = () => looks.forEach(([k], i) => { const on = THEME === k; theme.children[i].setAttribute('aria-pressed', String(on)); if (on) theme.dataset.i = i; });
+  mark();
   const act = state.subs.filter(s => !s.end || s.end > today);
   const tot = k => sumText(sum(act.map(s => ({ amount: monthly(s) * k, cur: s.cur }))));
   const kv = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
@@ -312,6 +322,7 @@ function settings() {
   } });
   open('Ajustes',
     el('dl', { class: 'kv' }, kv('Suscripciones activas', String(act.length)), kv('Promedio al mes', tot(1)), kv('Al año', tot(12))),
+    el('div', { class: 'field' }, el('span', {}, 'Apariencia'), theme),
     el('div', { class: 'field' }, el('span', {}, 'Moneda principal'), cur),
     el('label', { class: 'field' }, el('span', {}, 'Tipo de cambio, soles por dólar'), rate, el('small', {}, 'Si lo dejas vacío, soles y dólares se suman por separado.')),
     el('p', { class: 'legend' }, 'Respaldo'),
@@ -343,7 +354,7 @@ function layout() {
 }
 let lastW = cal.clientWidth;
 addEventListener('resize', () => { if (cal.clientWidth !== lastW) { lastW = cal.clientWidth; layout(); } });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', layout);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyTheme(); layout(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   const n = nowKey(); if (n === today) return;

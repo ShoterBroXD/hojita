@@ -5,8 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hojita</title>
 <meta name="description" content="Calendario de suscripciones">
-<meta name="theme-color" content="#f1f2f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f1f2f4">
+<script>
+/* Apariencia: auto sigue al celular. Va aquí para que no parpadee al abrir. */
+var THEME = 'auto';
+try { THEME = localStorage.getItem('hojita.theme') || 'auto'; } catch (e) {}
+function applyTheme() {
+  var dark = THEME === 'dark' || (THEME !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#0e0f12' : '#f1f2f4';
+}
+applyTheme();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Hojita">
