@@ -23,40 +23,74 @@ const FREQ = { semanal: 'Cada semana', mensual: 'Cada mes', trimestral: 'Cada 3 
 const STEP = { mensual: 1, trimestral: 3, semestral: 6, anual: 12 };
 const COLORS = ['#1c1e24', '#d8322a', '#e8701a', '#d99a00', '#2f9e4f', '#0f8f8a', '#2a6fe0', '#4f4bd0', '#8a3fc4', '#cf3f86', '#8b5a3c', '#66707f'];
 const SIGN = { PEN: 'S/', USD: 'US$' };
-const blank = () => ({ subs: [], paid: {}, main: 'PEN', rate: null, sort: 'fecha', demo: false });
-let mem = null;            // respaldo en memoria si el navegador bloquea el guardado
-let state = load();
-let today = nowKey();
-let view = (() => { const [y, m] = parts(today); return { y, m }; })();
-
+const CATS = { musica: 'Música', video: 'Video', ia: 'Inteligencia artificial', nube: 'Nube', trabajo: 'Trabajo', estudio: 'Estudio', juegos: 'Juegos', salud: 'Salud', compras: 'Compras', otros: 'Otros' };
+const GUESS = [
+  ['musica', /spotify|apple music|youtube music|deezer|tidal|soundcloud|m[uú]sica/i],
+  ['video', /netflix|disney|\bmax\b|hbo|prime video|crunchyroll|youtube|twitch|paramount|movistar tv|\bvix\b|apple tv|series/i],
+  ['ia', /claude|chatgpt|openai|gemini|copilot|midjourney|perplexity|cursor/i],
+  ['nube', /icloud|google one|dropbox|onedrive|\bmega\b|nube|archivos/i],
+  ['trabajo', /notion|figma|adobe|canva|office|microsoft 365|github|slack|zoom|dise[nñ]o|notas/i],
+  ['estudio', /duolingo|coursera|platzi|udemy|crehana|domestika/i],
+  ['juegos', /xbox|playstation|ps plus|nintendo|steam|game pass|discord|ea play/i],
+  ['salud', /\bgym\b|gimnasio|smart ?fit|bodytech|strava|headspace|\bcalm\b/i],
+  ['compras', /amazon|rappi|pedidosya|mercado|uber/i]
+];
+const guessCat = n => (GUESS.find(([, r]) => r.test(n)) || ['otros'])[0];
+/* ask: cada cuántos meses se pregunta si una suscripción se sigue usando (0 = nunca)
+   warn: días de anticipación de los avisos. got: partes que ya devolvieron, por cobro y persona */
+const blank = () => ({ subs: [], paid: {}, got: {}, main: 'PEN', rate: null, sort: 'fecha', ask: 3, warn: 1, demo: false });
+const isDate = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v);
+const cents = n => Math.round(Number(n) * 100) / 100;
+/* Revisa cada dato antes de usarlo. También completa lo que falta en registros de versiones anteriores. */
 function cleanSub(s) {
-  if (!s || typeof s.name !== 'string' || !s.name.trim()) return null;
-  const amount = Number(s.amount);
-  if (!(amount > 0) || !/^\d{4}-\d\d-\d\d$/.test(s.date) || !FREQ[s.freq]) return null;
-  return {
-    id: String(s.id || uid()), name: s.name.trim().slice(0, 40), amount: Math.round(amount * 100) / 100,
+  if (!s || typeof s.name !== 'string' || !s.name.trim() || !isDate(s.date) || !FREQ[s.freq]) return null;
+  let prices = (Array.isArray(s.prices) ? s.prices : []).filter(p => p && isDate(p.from) && p.amount > 0).map(p => ({ from: p.from, amount: cents(p.amount) }));
+  if (!prices.length) { if (!(Number(s.amount) > 0)) return null; prices = [{ from: s.date, amount: cents(s.amount) }]; }
+  prices.sort((a, b) => a.from < b.from ? -1 : 1);
+  const now = nowKey(), t = s.trial, sp = s.split;
+  const people = sp && Array.isArray(sp.people) ? sp.people.filter(p => p && typeof p.name === 'string' && p.name.trim()).slice(0, 12)
+    .map(p => ({ name: p.name.trim().slice(0, 24), amount: p.amount != null && Number(p.amount) >= 0 ? cents(p.amount) : null })) : [];
+  const o = {
+    id: String(s.id || uid()), name: s.name.trim().slice(0, 40), amount: 0, prices,
     cur: s.cur === 'USD' ? 'USD' : 'PEN', date: s.date, freq: s.freq,
     color: COLORS.includes(s.color) ? s.color : COLORS[0],
     img: typeof s.img === 'string' && /^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(s.img) ? s.img : null,
-    end: /^\d{4}-\d\d-\d\d$/.test(s.end || '') ? s.end : null
+    end: isDate(s.end) ? s.end : null,
+    trial: t && isDate(t.until) && Number(t.amount) >= 0 ? { until: t.until, amount: cents(t.amount) } : null,
+    pay: typeof s.pay === 'string' ? s.pay.trim().slice(0, 24) : '',
+    cat: Object.hasOwn(CATS, s.cat) ? s.cat : guessCat(s.name),
+    split: people.length ? { since: isDate(sp.since) ? sp.since : now, people } : null,
+    asked: isDate(s.asked) ? s.asked : now
   };
+  o.amount = priceAt(o, now);
+  return o;
 }
 function cleanState(o) {
   const b = blank();
   if (!o || !Array.isArray(o.subs)) return null;
   b.subs = o.subs.map(cleanSub).filter(Boolean);
-  for (const [k, v] of Object.entries(o.paid || {})) if (typeof v === 'boolean') b.paid[k] = v;
+  for (const f of ['paid', 'got']) for (const [k, v] of Object.entries(o[f] || {})) if (typeof v === 'boolean') b[f][k] = v;
   b.main = o.main === 'USD' ? 'USD' : 'PEN';
   b.rate = Number(o.rate) > 0 ? Number(o.rate) : null;
   b.sort = o.sort === 'monto' ? 'monto' : 'fecha';
+  if ([0, 1, 3, 6].includes(o.ask)) b.ask = o.ask;
+  if ([0, 1, 2, 3].includes(o.warn)) b.warn = o.warn;
   b.demo = o.demo === true;
   return b;
 }
 function load() {
-  try { return cleanState(JSON.parse(localStorage.getItem(STORE))) || blank(); } catch { return mem || blank(); }
+  let raw = null;
+  try { raw = localStorage.getItem(STORE); } catch { return blank(); }
+  if (!raw) return blank();
+  try {
+    const old = JSON.parse(raw), o = cleanState(old);
+    if (o && o.subs.length === old.subs.length) return o;
+    keep(raw); return o || blank();
+  } catch { keep(raw); return blank(); }
 }
+/* Si algo guardado no se pudo leer completo, se conserva una copia intacta antes de escribir encima */
+function keep(raw) { try { localStorage.setItem(STORE + '.rescate', raw); } catch {} }
 function save() {
-  mem = state;
   try { localStorage.setItem(STORE, JSON.stringify(state)); return true; }
   catch { toast('No se pudo guardar en este navegador'); return false; }
 }
@@ -75,11 +109,56 @@ function daysIn(s, y, m) {
   return out.filter(d => !s.end || key(y, m, d) <= s.end);
 }
 function isPaid(s, k) { const v = state.paid[s.id + '|' + k]; return v === undefined ? k < today : v; }
+/* Precio normal vigente en una fecha. Los cambios de precio no alteran los meses anteriores. */
+function priceAt(s, k) { let a = s.prices[0].amount; for (const p of s.prices) if (p.from <= k) a = p.amount; return a; }
+const inPromo = (s, k) => !!s.trial && k < s.trial.until;
+/* Reparte un cobro: montos fijos primero y el resto en partes iguales, contándote a ti */
+function shares(s, k, amt) {
+  if (!s.split || k < s.split.since || !(amt > 0)) return { mine: amt, others: [] };
+  let left = Math.round(amt * 100); const open = s.split.people.filter(p => p.amount === null).length;
+  const fix = s.split.people.map(p => { if (p.amount === null) return null; const c = Math.min(left, Math.round(p.amount * 100)); left -= c; return c; });
+  const each = Math.floor(left / (open + 1));
+  const others = s.split.people.map((p, i) => ({ name: p.name, amt: (fix[i] ?? each) / 100 }));
+  return { mine: (left - each * open) / 100, others };
+}
+function charge(s, k) {
+  const full = priceAt(s, k), promo = inPromo(s, k), amt = promo ? s.trial.amount : full;
+  return { s, d: parts(k)[2], k, paid: isPaid(s, k), amt, full, promo, end: !!s.trial && s.trial.until === k, ...shares(s, k, amt) };
+}
+const order = (a, b) => a.d - b.d || a.s.name.localeCompare(b.s.name, 'es');
 function charges(y, m) {
   const out = [];
-  for (const s of state.subs) for (const d of daysIn(s, y, m)) { const k = key(y, m, d); out.push({ s, d, k, paid: isPaid(s, k) }); }
-  return out.sort((a, b) => a.d - b.d || a.s.name.localeCompare(b.s.name, 'es'));
+  for (const s of state.subs) for (const d of daysIn(s, y, m)) out.push(charge(s, key(y, m, d)));
+  return out.sort(order);
 }
+/* Cobros del mes más los días en que termina una prueba o promo */
+function events(y, m) {
+  const out = charges(y, m), a = key(y, m, 1), b = key(y, m, dim(y, m));
+  for (const s of state.subs) {
+    const u = s.trial && s.trial.until;
+    if (!u || u < a || u > b || (s.end && u > s.end) || out.some(x => x.s === s && x.k === u)) continue;
+    out.push({ ...charge(s, u), only: true, paid: false, amt: 0, mine: 0, others: [] });
+  }
+  return out.sort(order);
+}
+/* Partes de cobros ya hechos que todavía no te devuelven */
+const gotKey = (s, k, name) => `${s.id}|${k}|${name}`;
+function debts() {
+  const out = [], [ty, tm] = parts(today);
+  for (const s of state.subs) {
+    if (!s.split) continue;
+    let [y, m] = parts(s.split.since > s.date ? s.split.since : s.date);
+    for (; y * 12 + m <= ty * 12 + tm; m === 11 ? (y++, m = 0) : m++) for (const d of daysIn(s, y, m)) {
+      const x = charge(s, key(y, m, d)); if (!x.paid) continue;
+      for (const o of x.others) if (o.amt > 0 && !state.got[gotKey(s, x.k, o.name)]) out.push({ s, k: x.k, name: o.name, amount: o.amt, cur: s.cur });
+    }
+  }
+  return out;
+}
+const isActive = s => !s.end || s.end > today;
+const perMonth = s => s.freq === 'semanal' ? 365.25 / 84 : 1 / STEP[s.freq];
+/* Lo que te cuesta de verdad al mes, sin las partes de los demás */
+const monthly = s => { const p = priceAt(s, today); return shares(s, s.split ? s.split.since : today, p).mine * perMonth(s); };
 function nextCharge(s) {
   let [y, m] = parts(today);
   for (let i = 0; i < 1300; i++) {
@@ -148,3 +227,8 @@ function icon(s) {
 let toastT;
 function toast(t) { const n = $('toast'); n.textContent = t; n.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => n.classList.remove('on'), 2400); }
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ---------- Estado inicial ---------- */
+let today = nowKey();
+let state = load();
+let view = (() => { const [y, m] = parts(today); return { y, m }; })();

@@ -30,27 +30,27 @@ function setAmount(cur, n, anim) {
 }
 function totals(v, anim) {
   const list = charges(v.y, v.m), c = cmp(v, parts2(today)), un = list.filter(x => !x.paid);
-  const use = c < 0 && !un.length ? list : un, t = sum(use.map(x => x.s));
+  const use = c < 0 && !un.length ? list : un, t = sum(use.map(x => ({ amount: x.amt, cur: x.s.cur })));
   $('amountLabel').textContent = !state.subs.length ? 'Sin suscripciones todavía'
     : c < 0 && !un.length ? `Pagado en ${MES[v.m]}` : c === 0 ? 'Falta pagar este mes' : c < 0 ? `Quedó pendiente en ${MES[v.m]}` : `Por pagar en ${MES[v.m]}`;
-  // la línea se reserva si usas dos monedas, así el calendario no salta entre meses
-  $('amount2').hidden = !!state.rate || new Set(state.subs.map(s => s.cur)).size < 2;
-  $('amount2').textContent = t.b.n ? '+ ' + money(t.b.n, t.b.cur) : '\u00a0';
+  if (t.b.n) $('amountLabel').append(', más ', el('b', {}, money(t.b.n, t.b.cur)));
   $('btnToday').hidden = c === 0;
+  const owe = debts(); $('owed').hidden = !owe.length;
+  $('owed').textContent = owe.length ? `Te deben ${sumText(sum(owe))}` : '';
   setAmount(t.a.cur, t.a.n, anim);
 }
 const parts2 = k => { const [y, m] = parts(k); return { y, m }; };
 
 function hits() {
   const box = $('hits'), by = {};
-  for (const x of charges(view.y, view.m)) (by[x.d] ||= []).push(x);
+  for (const x of events(view.y, view.m)) (by[x.d] ||= []).push(x);
   const at = (n, x, y, w, h) => { Object.assign(n.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }); return n; };
   box.replaceChildren(
     at(el('button', { 'aria-label': 'Mes anterior', onclick: () => move(-1) }), G.W - 92, 20, 44, 44),
     at(el('button', { 'aria-label': 'Mes siguiente', onclick: () => move(1) }), G.W - 48, 20, 44, 44),
     ...cells(view.y, view.m).filter(q => q.inM).map(q => {
       const k = key(q.y, q.m, q.d), ch = by[q.d];
-      const lab = cap(longDate(k)) + (ch ? ': ' + ch.map(x => `${x.s.name} ${money(x.s.amount, x.s.cur)}${x.paid ? ', pagado' : ''}`).join('; ') : ', agregar cobro');
+      const lab = cap(longDate(k)) + (ch ? ': ' + ch.map(x => x.only ? `${x.s.name}, termina la promo` : `${x.s.name} ${price(x.amt, x.s.cur)}${x.paid ? ', pagado' : ''}`).join('; ') : ', agregar cobro');
       return at(el('button', { 'aria-label': lab, onclick: () => !ch ? form(null, k) : ch.length === 1 ? detail(ch[0].s, k, spot(k)) : daySheet(k) }), q.x, q.yy, q.w, q.h);
     }));
 }
@@ -59,10 +59,14 @@ function spot(k) {
   const it = cur.items.find(i => i.k === k), b = cal.getBoundingClientRect();
   return it && { left: b.left + it.cx - 1 - it.size / 2, top: b.top + it.cy - 1 - it.size / 2, width: it.size, rot: it.rot };
 }
-function row(x, i) {
-  return el('button', { class: 'row' + (x.paid ? ' paid' : ''), 'data-f': x.s.id + '|' + (x.n || 0), onclick: e => detail(x.s, x.k, e.currentTarget.querySelector('.ico').getBoundingClientRect()) }, icon(x.s),
-    el('span', { class: 'txt' }, el('b', {}, x.s.name), el('small', {}, x.paid ? `Pagado, ${parts(x.k)[2]} de ${MES[parts(x.k)[1]]}` : niceDate(x.k))),
-    el('span', { class: 'amt' }, money(x.s.amount, x.s.cur)));
+const price = (n, cur) => n > 0 ? money(n, cur) : 'Gratis';
+const dayOf = k => `${parts(k)[2]} de ${MES[parts(k)[1]]}`;
+function row(x) {
+  const c = x.s.cur, side = x.only ? 'desde ese día' : x.promo ? `luego ${money(x.full, c)}` : x.others.length ? `tu parte ${money(x.mine, c)}` : '';
+  const when = x.only ? `Termina la promo, ${dayOf(x.k)}` : x.paid ? `Pagado, ${dayOf(x.k)}` : x.end ? `${niceDate(x.k)}, ya sin promo` : niceDate(x.k);
+  return el('button', { class: 'row' + (x.paid ? ' paid' : '') + (x.end && !x.paid ? ' ends' : ''), 'data-f': x.s.id + '|' + (x.only ? 'fin' : x.n || 0), onclick: e => detail(x.s, x.k, e.currentTarget.querySelector('.ico').getBoundingClientRect()) }, icon(x.s),
+    el('span', { class: 'txt' }, el('b', {}, x.s.name), el('small', {}, when)),
+    el('span', { class: 'amt' }, x.only ? money(x.full, c) : price(x.amt, c), side && el('small', {}, side)));
 }
 /* Cada fila se desliza desde donde estaba; las nuevas entran en cadena */
 function slide(box, fn) {
@@ -78,8 +82,8 @@ function slide(box, fn) {
 }
 function renderList(v = view) { slide($('list'), () => fillList(v)); }
 function fillList(v) {
-  const box = $('list'), ch = charges(v.y, v.m), out = [], seen = {};
-  for (const x of ch) x.n = seen[x.s.id] = (seen[x.s.id] ?? -1) + 1;
+  const box = $('list'), ch = events(v.y, v.m).filter(x => !x.only || x.k >= today), out = [], seen = {};
+  for (const x of ch) if (!x.only) x.n = seen[x.s.id] = (seen[x.s.id] ?? -1) + 1;
   if (state.demo) out.push(el('div', { class: 'demo' }, 'Datos de ejemplo', el('button', { onclick: () => { state = { ...blank(), main: state.main }; save(); render(true); } }, 'Empezar con los míos')));
   if (!state.subs.length) {
     out.push(el('div', { class: 'empty' }, el('h2', { style: 'color:var(--ink);margin-bottom:6px' }, 'Agrega tu primera suscripción'),
@@ -88,7 +92,9 @@ function fillList(v) {
       el('button', { class: 'btn wide', style: 'margin-top:8px', onclick: demo }, 'Ver con datos de ejemplo')));
     return box.replaceChildren(...out);
   }
-  const by = state.sort === 'monto' ? (a, b) => val(b.s) - val(a.s) || a.d - b.d : () => 0;
+  const due = state.subs.filter(isDue);
+  if (due.length && cmp(v, parts2(today)) === 0) out.push(askCard(due));
+  const by = state.sort === 'monto' ? (a, b) => val(b) - val(a) || a.d - b.d : () => 0;
   const un = ch.filter(x => !x.paid).sort(by), pd = ch.filter(x => x.paid).sort(by);
   const sel = el('select', { 'aria-label': 'Ordenar', onchange: e => { state.sort = e.target.value; save(); renderList(); } },
     el('option', { value: 'fecha' }, 'Por fecha'), el('option', { value: 'monto' }, 'Por monto'));
@@ -100,7 +106,7 @@ function fillList(v) {
   box.replaceChildren(...out);
 }
 /* Para ordenar por monto entre monedas hace falta el tipo de cambio; sin él se compara el número */
-const val = s => state.rate && s.cur === 'USD' ? s.amount * state.rate : s.amount;
+const val = x => state.rate && x.s.cur === 'USD' ? x.amt * state.rate : x.amt;
 function render(anim) { rush(); drawPage(); hits(); totals(view, anim); renderList(); }
 function onTurn(v) { totals(v, true); renderList(v); }
 /* Muestra una sola vez que la hoja se puede levantar */
@@ -111,8 +117,14 @@ function hint(ms) {
 
 function demo() {
   const [y, m] = parts(today), p = shift({ y, m }, -2);
-  const mk = (name, amount, d, color, cur = 'PEN', freq = 'mensual') => ({ id: uid(), name, amount, cur, date: key(p.y, p.m, d), freq, color, img: null, end: null });
-  state = { ...blank(), demo: true, subs: [mk('Notas', 18.9, 2, COLORS[0]), mk('Nube', 9.9, 6, COLORS[3]), mk('Música', 22.9, 18, COLORS[4]), mk('Diseño', 16, 21, COLORS[8], 'USD'), mk('Archivos', 39.9, 24, COLORS[6]), mk('Series', 44.9, 28, COLORS[1])] };
+  const mk = (name, amount, d, color, more = {}) => cleanSub({ name, amount, cur: 'PEN', date: key(p.y, p.m, d), freq: 'mensual', color, ...more });
+  const next = shift({ y, m }, 1), last = shift({ y, m }, -1);
+  state = { ...blank(), demo: true, subs: [
+    mk('Notas', 18.9, 2, COLORS[0], { pay: 'Visa débito' }), mk('Nube', 9.9, 6, COLORS[3], { pay: 'Yape' }),
+    mk('Música', 22.9, 18, COLORS[4], { pay: 'Visa débito', prices: [{ from: key(p.y, p.m, 18), amount: 19.9 }, { from: key(last.y, last.m, 18), amount: 22.9 }] }),
+    mk('Diseño', 16, 21, COLORS[8], { cur: 'USD', pay: 'Visa crédito' }),
+    mk('Archivos', 39.9, 24, COLORS[6], { date: key(y, m, 24), pay: 'Visa crédito', trial: { until: key(next.y, next.m, 24), amount: 0 } }),
+    mk('Series', 44.9, 28, COLORS[1], { pay: 'Yape', split: { since: key(p.y, p.m, 28), people: [{ name: 'Ana', amount: null }, { name: 'Luis', amount: null }] } })] };
   save(); render(true); popAll(80); scrollTo({ top: 0, behavior: 'smooth' }); hint(1500);
 }
 
@@ -122,7 +134,7 @@ let leaving = null;
 function open(title, ...body) {
   if (leaving) { leaving.onfinish = null; leaving.cancel(); leaving = null; sheet.classList.remove('out'); }
   $('sheetBody').replaceChildren(el('div', { class: 'sh' }, el('h2', { id: 'sheetTitle' }, title),
-    el('button', { class: 'round', 'aria-label': 'Cerrar', autofocus: true, onclick: () => shut() }, svg('M6 6l12 12M18 6L6 18'))), ...body);
+    el('button', { class: 'round', 'aria-label': 'Cerrar', autofocus: true, onclick: () => shut() }, svg('M6 6l12 12M18 6L6 18'))), ...body.filter(Boolean));
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
@@ -175,125 +187,49 @@ function twice(label, ask, fn) {
 }
 function daySheet(k) {
   const [y, m, d] = parts(k);
-  open(cap(longDate(k)), ...charges(y, m).filter(x => x.d === d).map(row),
+  open(cap(longDate(k)), ...events(y, m).filter(x => x.d === d).map(row),
     el('div', { class: 'acts' }, el('button', { class: 'btn wide', onclick: () => form(null, k) }, 'Agregar otra en este día')));
 }
+const kv = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
 function detail(s, k, from) {
-  const paid = isPaid(s, k), nx = nextCharge(s);
-  const kv = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
+  const x = events(...parts(k).slice(0, 2)).find(e => e.s === s && e.k === k); if (!x) return;
+  const nx = nextCharge(s), c = s.cur, redo = () => { save(); render(true); detail(s, k); };
+  const hist = s.prices.length > 1 && el('section', { class: 'block' }, el('h3', {}, 'Historial de precios'),
+    ...s.prices.map((p, i) => { const was = i && s.prices[i - 1].amount, pct = was ? Math.round((p.amount / was - 1) * 100) : 0;
+      return el('div', { class: 'line' }, el('span', {}, el('b', {}, money(p.amount, c)), el('small', {}, `Desde ${parts(p.from)[2]} ${MES[parts(p.from)[1]].slice(0, 3)} ${parts(p.from)[0]}`)),
+        i ? el('span', { class: 'delta' + (pct > 0 ? ' up' : '') }, `${pct > 0 ? 'Subió' : 'Bajó'} ${Math.abs(pct)}%`) : null,
+        i ? el('button', { class: 'linkbtn', 'aria-label': `Quitar el precio ${money(p.amount, c)}`, onclick: () => { s.prices.splice(i, 1); s.amount = priceAt(s, today); redo(); } }, 'Quitar') : null); }));
+  const team = x.others.length > 0 && el('section', { class: 'block' }, el('h3', {}, 'Compartida'),
+    el('div', { class: 'line' }, el('span', {}, el('b', {}, 'Tú')), el('span', { class: 'num' }, money(x.mine, c))),
+    ...x.others.map(o => { const g = gotKey(s, k, o.name), on = !!state.got[g];
+      return el('div', { class: 'line' }, el('span', {}, el('b', {}, o.name), el('small', {}, on ? 'Ya te pagó' : x.paid ? 'Te debe su parte' : 'Le toca')), el('span', { class: 'num' }, money(o.amt, c)),
+        toggle(on, `${o.name} ya me pagó`, v => { if (v) state.got[g] = true; else delete state.got[g]; save(); totals(view); detail(s, k); })); }));
   open(s.name,
-    el('div', { class: 'det' }, icon(s), el('div', { class: 'big' }, money(s.amount, s.cur)), el('p', {}, FREQ[s.freq])),
-    el('dl', { class: 'kv' }, kv('Este cobro', `${niceDate(k)}${paid ? ', pagado' : ''}`),
+    el('div', { class: 'det' }, icon(s), el('div', { class: 'big' }, x.only ? money(x.full, c) : price(x.amt, c)),
+      el('p', {}, x.only ? 'Desde este día pagas el precio normal' : FREQ[s.freq])),
+    el('dl', { class: 'kv' }, kv(x.only ? 'Termina la promo' : 'Este cobro', `${niceDate(k)}${x.paid ? ', pagado' : ''}`),
+      s.trial && s.trial.until > today && !x.only ? kv('Promo', `${price(s.trial.amount, c)} hasta el ${dayOf(s.trial.until)}, luego ${money(priceAt(s, s.trial.until), c)}`) : null,
       s.end ? kv('De baja desde', cap(longDate(s.end))) : nx && nx !== k ? kv('Próximo pendiente', niceDate(nx)) : null,
-      kv('Al año', money(monthly(s) * 12, s.cur))),
+      s.pay ? kv('Se paga con', s.pay) : null, kv('Categoría', CATS[s.cat]),
+      kv(s.split ? 'Tu parte al año' : 'Al año', money(cents(monthly(s) * 12), c))),
+    team, hist,
     el('div', { class: 'acts' },
-      el('button', { class: 'btn main wide', onclick: () => { state.paid[s.id + '|' + k] = !paid; save(); render(true); play(k, 'paid', 210); shut(); toast(paid ? 'Marcado como pendiente' : 'Marcado como pagado'); } }, paid ? 'Marcar como pendiente' : 'Marcar como pagado'),
+      x.only ? null : el('button', { class: 'btn main wide', onclick: () => { state.paid[s.id + '|' + k] = !x.paid; save(); render(true); play(k, 'paid', 210); shut(); toast(x.paid ? 'Marcado como pendiente' : 'Marcado como pagado'); } }, x.paid ? 'Marcar como pendiente' : 'Marcar como pagado'),
       el('button', { class: 'btn wide', onclick: () => form(s) }, 'Editar'),
       s.end ? el('button', { class: 'btn wide', onclick: () => { s.end = null; save(); render(true); shut(); toast('Suscripción reactivada'); } }, 'Reactivar')
-        : el('button', { class: 'btn wide', onclick: () => { s.end = today; save(); render(true); shut(); toast('De baja. Los cobros anteriores se conservan'); } }, 'Dar de baja'),
+        : el('button', { class: 'btn wide', onclick: () => { quit(s); shut(); toast('De baja. Los cobros anteriores se conservan'); } }, 'Dar de baja'),
       twice('Eliminar con todo su historial', 'Toca otra vez para eliminar', () => {
-        state.subs = state.subs.filter(x => x.id !== s.id);
-        for (const p of Object.keys(state.paid)) if (p.startsWith(s.id + '|')) delete state.paid[p];
+        state.subs = state.subs.filter(q => q.id !== s.id);
+        for (const f of ['paid', 'got']) for (const p of Object.keys(state[f])) if (p.startsWith(s.id + '|')) delete state[f][p];
         save(); render(true); shut(); toast('Suscripción eliminada');
       })));
   fly(from, s);
 }
-const monthly = s => s.freq === 'semanal' ? s.amount * 365.25 / 84 : s.amount / STEP[s.freq];
-
-function form(s, date) {
-  const f = s ? { ...s } : { name: '', amount: '', cur: state.main, date: date || today, freq: 'mensual', color: COLORS[state.subs.length % COLORS.length], img: null, end: null };
-  const pic = el('div'), sw = el('div', { class: 'sw', role: 'group', 'aria-label': 'Color' }), err = el('p', { class: 'err-t', role: 'alert', hidden: true });
-  const drop = el('button', { class: 'linkbtn', type: 'button', onclick: () => { f.img = null; look(); } }, 'Quitar imagen');
-  const look = () => {
-    pic.replaceChildren(icon(f)); drop.hidden = !f.img;
-    sw.replaceChildren(...COLORS.map((c, i) => { const b = el('button', { type: 'button', 'aria-label': 'Color ' + (i + 1), 'aria-pressed': String(c === f.color && !f.img), onclick: () => { f.color = c; f.img = null; look(); } }, el('i')); b.firstChild.style.setProperty('--c', c); return b; }));
-  };
-  const file = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => {
-    const x = e.target.files[0]; e.target.value = ''; if (!x) return;
-    try { f.img = await shrink(x); look(); bump(); } catch { toast('No se pudo leer esa imagen. Prueba con PNG o JPG'); }
-  } });
-  const name = el('input', { class: 'in', value: f.name, maxlength: 40, placeholder: 'Ej. Spotify', autocomplete: 'off', enterkeyhint: 'next', oninput: e => { f.name = e.target.value; if (!f.img) pic.replaceChildren(icon(f)); } });
-  const found = el('div', { class: 'found', hidden: true });
-  let wait = 0, turn = 0;
-  const seek = () => {
-    clearTimeout(wait); const q = name.value.trim(), n = ++turn;
-    if (q.length < 2) { found.hidden = true; return; }
-    wait = setTimeout(async () => {
-      const apps = await searchApps(q); if (n !== turn) return;
-      found.hidden = !apps.length;
-      found.replaceChildren(...apps.map((a, i) => {
-        const im = el('img', { src: a.icon, alt: '', width: 52, height: 52 });
-        const b = el('button', { type: 'button', style: `--i:${i}`, 'aria-label': `Usar el ícono de ${a.name}`, onclick: async () => {
-          b.classList.add('busy');
-          try { f.img = await shrink(await (await fetch(a.icon)).blob()); name.value = f.name = a.name; look(); bump(); found.hidden = true; }
-          catch { toast('No se pudo traer ese ícono'); }
-          b.classList.remove('busy');
-        } }, im, el('span', {}, a.name));
-        return b;
-      }));
-    }, 380);
-  };
-  const bump = () => { if (!calm.matches) pic.animate([{ transform: 'scale(.6) rotate(-10deg)' }, { transform: 'scale(1.12) rotate(3deg)', offset: .55 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3,.8,.3,1)' }); };
-  name.addEventListener('input', seek);
-  const amt = el('input', { class: 'in', value: f.amount === '' ? '' : f.amount.toFixed(2), inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
-  const cur = el('div', { class: 'seg', role: 'group', 'aria-label': 'Moneda' });
-  const curs = () => { cur.dataset.i = f.cur === 'PEN' ? 0 : 1; cur.replaceChildren(...['PEN', 'USD'].map(c => el('button', { type: 'button', 'aria-pressed': String(f.cur === c), 'aria-label': c === 'PEN' ? 'Soles' : 'Dólares', onclick: () => { f.cur = c; curs(); } }, SIGN[c]))); };
-  const dt = el('input', { class: 'in', type: 'date', value: f.date, required: true });
-  const fr = el('select', { class: 'in' }, ...Object.entries(FREQ).map(([k, v]) => el('option', { value: k }, v))); fr.value = f.freq;
-  look(); curs();
-  const bad = (n, t) => { [name, amt, dt].forEach(x => x.classList.toggle('err', x === n)); err.textContent = t; err.hidden = false; n.focus(); };
-  const submit = e => {
-    e.preventDefault();
-    f.name = name.value.trim(); f.amount = parseAmount(amt.value); f.date = dt.value; f.freq = fr.value;
-    if (!f.name) return bad(name, 'Escribe el nombre del servicio.');
-    if (!(f.amount > 0)) return bad(amt, 'Escribe cuánto te cobran, por ejemplo 22.90.');
-    if (!f.date) return bad(dt, 'Elige la fecha de un cobro.');
-    if (state.demo && !s) state = { ...blank(), main: state.main };
-    if (s) Object.assign(s, f); else state.subs.push({ id: uid(), ...f });
-    const ok = save();
-    render(true); shut(); if (ok) toast(s ? 'Cambios guardados' : 'Suscripción agregada');
-    if (!s) {
-      const t = parts2(f.date); scrollTo({ top: 0, behavior: 'smooth' });
-      if (cmp(t, view)) setTimeout(() => go(t), 250); else play(f.date, 'drop', 200);
-      hint(2600);
-    }
-    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
-  };
-  open(s ? 'Editar suscripción' : 'Nueva suscripción', el('form', { onsubmit: submit, novalidate: true },
-    el('div', { class: 'look' }, pic, sw),
-    el('div', { class: 'imgline' }, el('button', { class: 'linkbtn', type: 'button', onclick: () => file.click() }, 'Usar una imagen'), drop, file),
-    el('label', { class: 'field' }, el('span', {}, 'Nombre'), name), found,
-    el('div', { class: 'two' }, el('label', { class: 'field' }, el('span', {}, 'Monto'), amt), el('div', { class: 'field' }, el('span', {}, 'Moneda'), cur)),
-    el('div', { class: 'two' }, el('label', { class: 'field' }, el('span', {}, 'Fecha de cobro'), dt), el('label', { class: 'field' }, el('span', {}, 'Se repite'), fr)),
-    el('p', { class: 'label', style: 'margin:-6px 0 18px;font-size:14px' }, 'Puede ser el último cobro o el próximo. Se repite desde esa fecha.'),
-    err, el('button', { class: 'btn main wide', type: 'submit' }, s ? 'Guardar cambios' : 'Agregar suscripción')));
+function quit(s) { s.end = today; save(); render(true); }
+function toggle(on, label, fn) {
+  const b = el('button', { class: 'tog', type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); fn(v); } }, el('i'));
+  return b;
 }
-/* Busca la app en la App Store para usar su ícono. Sin conexión, el formulario sigue igual. */
-const appCache = new Map();
-async function searchApps(q) {
-  const id = q.toLowerCase(); if (appCache.has(id)) return appCache.get(id);
-  try {
-    const r = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, entity: 'software', country: 'pe', limit: '6' })}`);
-    const j = await r.json(), seen = new Set();
-    const out = (j.results || []).map(a => ({ name: String(a.trackName || '').split(/\s*[:|]\s*|\s+[-\u2013\u2014]\s+/)[0].trim().slice(0, 40), icon: String(a.artworkUrl512 || a.artworkUrl100 || '') }))
-      .filter(a => a.name && /^https:\/\/[\w.-]+\.mzstatic\.com\//.test(a.icon) && !seen.has(a.name) && seen.add(a.name))
-      .map(a => ({ ...a, icon: a.icon.replace(/\/\d+x\d+(bb)?\.(jpg|png|webp)$/, '/256x256bb.$2') }));
-    appCache.set(id, out); return out;
-  } catch { return []; }
-}
-/* Recorta la imagen al centro y la achica para que ocupe poco */
-async function shrink(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const im = new Image(); im.src = url; await im.decode();
-    const n = 160, c = document.createElement('canvas'); c.width = c.height = n;
-    const x = c.getContext('2d'), k = Math.min(im.naturalWidth, im.naturalHeight);
-    x.fillStyle = '#fff'; x.fillRect(0, 0, n, n); x.imageSmoothingQuality = 'high';
-    x.drawImage(im, (im.naturalWidth - k) / 2, (im.naturalHeight - k) / 2, k, k, 0, 0, n, n);
-    return c.toDataURL('image/jpeg', .88);
-  } finally { URL.revokeObjectURL(url); }
-}
-
 function setTheme(t) {
   THEME = t; try { localStorage.setItem('hojita.theme', t); } catch {}
   const run = () => { applyTheme(); layout(); };
@@ -305,9 +241,7 @@ function settings() {
   theme.append(...looks.map(([k, t]) => el('button', { type: 'button', onclick: () => { setTheme(k); mark(); } }, t)));
   const mark = () => looks.forEach(([k], i) => { const on = THEME === k; theme.children[i].setAttribute('aria-pressed', String(on)); if (on) theme.dataset.i = i; });
   mark();
-  const act = state.subs.filter(s => !s.end || s.end > today);
-  const tot = k => sumText(sum(act.map(s => ({ amount: monthly(s) * k, cur: s.cur }))));
-  const kv = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
+  const pick = (list, val, fn) => { const n = el('select', { class: 'in', onchange: e => { fn(Number(e.target.value)); save(); } }, ...list.map(([v, t]) => el('option', { value: String(v) }, t))); n.value = String(val); return n; };
   const cur = el('div', { class: 'seg', role: 'group', 'aria-label': 'Moneda principal' });
   const curs = () => cur.replaceChildren(...[['PEN', 'Soles'], ['USD', 'Dólares']].map(([c, t]) => el('button', { type: 'button', 'aria-pressed': String(state.main === c), onclick: () => { state.main = c; save(); render(); settings(); } }, t)));
   cur.dataset.i = state.main === 'PEN' ? 0 : 1; curs();
@@ -321,29 +255,29 @@ function settings() {
     state = n; save(); render(true); shut(); toast(`Respaldo cargado: ${n.subs.length} suscripciones`);
   } });
   open('Ajustes',
-    el('dl', { class: 'kv' }, kv('Suscripciones activas', String(act.length)), kv('Promedio al mes', tot(1)), kv('Al año', tot(12))),
     el('div', { class: 'field' }, el('span', {}, 'Apariencia'), theme),
     el('div', { class: 'field' }, el('span', {}, 'Moneda principal'), cur),
     el('label', { class: 'field' }, el('span', {}, 'Tipo de cambio, soles por dólar'), rate, el('small', {}, 'Si lo dejas vacío, soles y dólares se suman por separado.')),
-    el('p', { class: 'legend' }, 'Respaldo'),
+    el('h3', { class: 'part' }, 'Avisos antes de cada cobro'),
+    el('p', { class: 'note' }, 'Pasa los cobros de los próximos 12 meses al Calendario de tu celular, con una alerta a las 9 a. m.'),
+    el('label', { class: 'field' }, el('span', {}, 'Avisarme'), pick([[0, 'El mismo día'], [1, 'Un día antes'], [2, 'Dos días antes'], [3, 'Tres días antes']], state.warn, v => { state.warn = v; })),
+    el('div', { class: 'acts' }, el('button', { class: 'btn wide', onclick: sendCalendar }, 'Pasar cobros al Calendario')),
+    el('p', { class: 'note after' }, 'En el menú que se abre, elige Calendario. Si no aparece, guárdalo en Archivos y ábrelo desde ahí. Usa un calendario nuevo llamado Hojita: si luego cambias algo, lo borras y vuelves a pasarlos.'),
+    el('h3', { class: 'part' }, 'Revisión de uso'),
+    el('label', { class: 'field' }, el('span', {}, 'Preguntarme si todavía las uso'), pick([[1, 'Cada mes'], [3, 'Cada 3 meses'], [6, 'Cada 6 meses'], [0, 'Nunca']], state.ask, v => { state.ask = v; renderList(); })),
+    el('h3', { class: 'part' }, 'Respaldo'),
     el('p', { style: 'color:var(--muted);font-size:15px;margin-bottom:12px' }, 'Tus datos viven solo en este celular. Guarda una copia de vez en cuando.'),
     el('div', { class: 'acts' }, el('button', { class: 'btn wide', onclick: backup }, 'Guardar una copia'),
       el('button', { class: 'btn wide', onclick: () => file.click() }, 'Cargar una copia'), file,
       state.subs.length ? twice('Borrar todos los datos', 'Toca otra vez para borrar todo', () => { state = blank(); save(); render(true); shut(); toast('Datos borrados'); }) : null));
 }
-async function backup() {
-  const name = `hojita-${today}.json`, blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
-  try {
-    const f = new File([blob], name, { type: 'application/json' });
-    if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return; }
-  } catch (e) { if (e.name === 'AbortError') return; }
-  const a = el('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
+const backup = () => deliver(`hojita-${today}.json`, JSON.stringify(state), 'application/json');
 
 /* ---------- Inicio ---------- */
 $('btnAdd').onclick = () => form();
 $('btnSettings').onclick = settings;
+$('btnSum').onclick = $('amount').onclick = () => resumen();
+$('owed').onclick = owedSheet;
 $('btnToday').onclick = () => go(parts2(today));
 $('rings').append(...Array.from({ length: 12 }, () => el('i')));
 function layout() {
@@ -361,6 +295,7 @@ document.addEventListener('visibilitychange', () => {
   const wasNow = cmp(view, parts2(today)) === 0; today = n; if (wasNow) view = parts2(today); if (!sheet.open) layout();
 });
 layout();
+if (state.subs.length) save();   // deja guardado lo que se completó de versiones anteriores
 if (state.subs.length) { popAll(120); hint(1700); }
 (window.requestIdleCallback || (f => setTimeout(f, 300)))(initGL);   // compila el papel antes del primer gesto
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -6,9 +6,12 @@ Calendario de suscripciones para el celular. Cada servicio es un sticker en su d
 
 ## Archivos
 
-- `datos.js`: suscripciones, fechas de cobro, sumas y guardado local
+- `datos.js`: suscripciones, precios por fecha, reparto, sumas y guardado local
 - `hoja.js`: dibujo del calendario, papel en WebGL y gestos
-- `app.js`: pantalla principal, lista, paneles y formulario
+- `form.js`: formulario, búsqueda de íconos, promos, gastos compartidos y cambios de precio
+- `resumen.js`: gráficos de gasto, quién te debe y revisión de uso
+- `avisos.js`: archivo de calendario con alertas y descarga de respaldos
+- `app.js`: pantalla principal, lista, detalle y ajustes
 - `sw.js`: uso sin conexión. Al publicar cambios, sube el número de `CACHE`
 
 No tiene dependencias ni paso de compilación. Para probarla: `python3 -m http.server` y abrir `http://localhost:8000`.

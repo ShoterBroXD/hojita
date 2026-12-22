@@ -10,7 +10,7 @@ const backOut = (t, s = 1.9) => 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(
 let C = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ['paper', 'paper-lo', 'paper-back', 'edge', 'ink', 'muted', 'faint', 'ok']) C[k] = cs.getPropertyValue('--' + k).trim();
+  for (const k of ['paper', 'paper-lo', 'paper-back', 'edge', 'ink', 'muted', 'faint', 'ok', 'warn']) C[k] = cs.getPropertyValue('--' + k).trim();
 }
 function rgb(s) { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = s; const h = c.fillStyle; return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
@@ -73,6 +73,13 @@ function drawItem(c, it, t) {
   const n = it.list.length, r = it.rot + (t.r || 0);
   if (n > 1) stamp(c, it.list[1].s, it.size - 3, it.cx + 5 * k, it.cy - 4 * k, r + .2, k);
   stamp(c, it.list[0].s, it.size, it.cx - (n > 1 ? 3 : 1), it.cy - 1, r, k);
+  if (it.end) {                          // aro punteado: ese día termina una prueba o promo
+    const h = it.size / 2 * k + 3.5; c.save(); c.translate(it.cx - (n > 1 ? 3 : 1), it.cy - 1); c.rotate(r);
+    rr(c, -h, -h, 2 * h, 2 * h, h * .56); c.setLineDash([4.2, 3.2]); c.lineCap = 'round'; c.lineWidth = 1.8; c.strokeStyle = C.warn; c.stroke(); c.restore();
+  } else if (it.promo) {                 // punto: cobro con precio de prueba o promo
+    c.beginPath(); c.arc(it.cx + (it.size / 2 - 2) * k, it.cy - (it.size / 2 - 1) * k, 5 * k, 0, 7); c.fillStyle = C.paper; c.fill();
+    c.beginPath(); c.arc(it.cx + (it.size / 2 - 2) * k, it.cy - (it.size / 2 - 1) * k, 3.4 * k, 0, 7); c.fillStyle = C.warn; c.fill();
+  }
   const ck = it.paid ? t.ck ?? 1 : 0, txt = String(it.d), bk = clamp(k * 1.05, 0, 1.15);
   c.font = `650 11px ${FONT}`; c.textBaseline = 'middle';
   const bw = c.measureText(txt).width + 10 + 10 * Math.min(1, ck * 2), bx = Math.min(it.cx + 21 - bw / 2, G.W - bw - 5), by = it.cy + 8;
@@ -115,10 +122,10 @@ function makePage({ y, m }) {
   c.textAlign = 'center'; c.font = `450 12.5px ${FONT}`; c.fillStyle = C.muted;
   ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].forEach((t, i) => c.fillText(t, G.side + (i + .5) * cw, G.top + 13));
   const by = {}, items = [];
-  for (const x of charges(y, m)) (by[x.d] ||= []).push(x);
+  for (const x of events(y, m)) (by[x.d] ||= []).push(x);
   for (const q of cells(y, m)) {
     const cx = q.x + q.w / 2, cy = q.yy + q.h / 2, k = key(q.y, q.m, q.d), now = k === today, list = q.inM && by[q.d];
-    if (list) { items.push({ k, d: q.d, cx, cy, now, list, paid: list.every(x => x.paid), size: Math.min(36, q.h - 8), rot: (((q.d * 37) % 11) - 5) * .02 }); continue; }
+    if (list) { items.push({ k, d: q.d, cx, cy, now, list, paid: list.some(x => !x.only) && list.every(x => x.only || x.paid), end: list.some(x => x.end), promo: list.some(x => x.promo), size: Math.min(36, q.h - 8), rot: (((q.d * 37) % 11) - 5) * .02 }); continue; }
     if (now && q.inM) { c.fillStyle = C.ink; c.beginPath(); c.arc(cx, cy, 16.5, 0, 7); c.fill(); }
     c.font = `${now ? 600 : 500} 16px ${FONT}`; c.fillStyle = !q.inM ? C.faint : now ? C.paper : C.ink;
     c.fillText(q.d, cx, cy + .5);
